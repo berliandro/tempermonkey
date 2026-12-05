@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Suite
 // @namespace    https://github.com/berliandro/tempermonkey
-// @version      2.0.0
+// @version      2.1.0
 // @description  Reddit video with sound while you scroll, highest available quality + original GIFs, a fullscreen player, and a home feed limited to the communities you follow.
 // @author       berliandro
 // @license      MIT
@@ -109,16 +109,32 @@ if (/^(www|new)\.reddit\.com$/.test(location.hostname) || /(^|\.)redgifs\.com$/.
   // (loop, quality change). If the user clicks in the player, the next pause is
   // treated as intentional until the next explicit 'play' command.
   const makeKeeper = (getState, report) => {
-    let userPaused = false, lastClick = 0;
-    document.addEventListener('pointerdown', () => { lastClick = Date.now(); }, true);
+    let userPaused = false, lastClick = 0, soundBlocked = false;
+    const known = new Set();
+    document.addEventListener('pointerdown', () => {
+      lastClick = Date.now();
+      soundBlocked = false; // a user gesture may now allow sound
+      known.forEach((v) => {
+        if (!v.isConnected) { known.delete(v); return; }
+        if (getState(v) === 'play') enforce(v);
+      });
+    }, true);
     const hook = new WeakSet();
     const enforce = (v) => {
       const want = (PAUSE_WHEN_HIDDEN && document.hidden) ? 'pause' : getState(v);
       if (want === 'play') {
         if (userPaused) { report('paused (you clicked)'); return; }
-        if (v.muted || v.volume === 0) { v.muted = false; v.volume = VOLUME; }
-        if (v.paused) v.play().then(() => report('PLAY ok, muted=' + v.muted)).catch(e => report('PLAY FAIL ' + e.name + ': ' + e.message));
-        else report('playing, muted=' + v.muted);
+        if (!soundBlocked && (v.muted || v.volume === 0)) { v.muted = false; v.volume = VOLUME; }
+        if (v.paused) {
+          v.play().then(() => report('PLAY ok, muted=' + v.muted)).catch((e) => {
+            report('PLAY FAIL ' + e.name + ': ' + e.message);
+            // Browsers can block unmuted autoplay. Play muted so the clip still
+            // moves; the next user gesture retries sound.
+            soundBlocked = true;
+            if (!v.muted) v.muted = true;
+            v.play().then(() => report('PLAY muted (sound blocked)')).catch(() => {});
+          });
+        } else report('playing, muted=' + v.muted);
       } else {
         if (!v.muted) v.muted = true;
         if (!v.paused) v.pause();
@@ -126,7 +142,7 @@ if (/^(www|new)\.reddit\.com$/.test(location.hostname) || /(^|\.)redgifs\.com$/.
       }
     };
     const attach = (v) => {
-      if (hook.has(v)) return; hook.add(v);
+      if (hook.has(v)) return; hook.add(v); known.add(v);
       v.addEventListener('pause', () => { if (getState(v) === 'play') { if (Date.now() - lastClick < 1500) userPaused = true; else setTimeout(() => enforce(v), 50); } });
       v.addEventListener('volumechange', () => { if (getState(v) === 'play' && !userPaused && (v.muted || v.volume === 0)) setTimeout(() => enforce(v), 50); });
       v.addEventListener('ended', () => { if (getState(v) === 'play' && !userPaused) v.play().catch(() => {}); });
@@ -562,6 +578,19 @@ function normalizeShreddit(i) {
       embed: rg ? 'https://www.' + rg[0] : '',
     };
   }
+  // Posts already rendered on this page. This is the reliable source when
+  // Reddit's .json and server HTML listings are blocked or JS-shell-only.
+  function pageItems() {
+    if (!document.querySelectorAll) return [];
+    var posts = Array.prototype.filter.call(document.querySelectorAll('shreddit-post'), function (p) {
+      if (p.parentElement && p.parentElement.closest('shreddit-post')) return false;
+      // Respect Following Only: never send a post the feed is hiding.
+      if (p.closest('[data-rffy-hidden]')) return false;
+      if (!p.getClientRects().length) return false;
+      return true;
+    });
+    return posts.map(function (p) { return normalizeShreddit(shredditInfo(p)); }).filter(Boolean);
+  }
   // Only ever fetch www.reddit.com: hrefs/srcs come from page HTML ("//other.host", "https://other.host/comments/").
   function redditUrl(h) {
     try { var u = new URL(h, 'https://www.reddit.com'); return u.origin === 'https://www.reddit.com' ? u.toString() : null; } catch (e) { return null; }
@@ -715,7 +744,7 @@ function normalizeShreddit(i) {
   // (source change on the viewer side).
   async function loadSource(id, sort, gen) {
     var spec = sourceSpec(id, resolvedName, sort);
-    var after = null, pages = 0;
+    var after = null, pages = 0, sent = 0;
     if (!htmlMode) {
       try {
         var first = await fetchJson(withParams(spec.url, null));
@@ -737,12 +766,12 @@ function normalizeShreddit(i) {
         }
         if (gen !== currentGen) return;
         var fresh = pg.items.filter(function (it) { if (seenIds[it.id]) return false; seenIds[it.id] = 1; return true; });
-        if (fresh.length) postItems(viewerWin, id, fresh, gen);
+        if (fresh.length) { postItems(viewerWin, id, fresh, gen); sent += fresh.length; }
         next = pg.next;
         pages++;
       }
       postDone(viewerWin, id, gen);
-      return;
+      return sent;
     }
     do {
       if (gen !== currentGen) return; // another source was requested: we give up
@@ -750,10 +779,12 @@ function normalizeShreddit(i) {
       if (gen !== currentGen) return;
       var items = normalizeSaved((data && data.data && data.data.children) || []);
       postItems(viewerWin, id, items, gen); // first batch => start; following ones => addItems
+      sent += items.length;
       after = (data && data.data && data.data.after) || null;
       pages++;
     } while (after && pages < spec.cap);
     postDone(viewerWin, id, gen); // all pages sent: the viewer can order the complete set
+    return sent;
   }
   // Gets the list of the logged-in user's custom feeds (multireddits).
   // Returns an array of {id:'feed:<path>', label:<display_name>} objects. Tolerant: on
@@ -839,10 +870,7 @@ function normalizeShreddit(i) {
     // 1) Open the viewer SYNCHRONOUSLY, within the tap gesture. We keep the reference
     //    (viewerWin): it is the target of all the postMessages and the expected sender of the
     //    rss-load requests.
-    // Cache-bust (?v=timestamp): forces the browser to load the LATEST viewer version on every
-    // launch. Without it, the cached HTML (GitHub Pages ~10 min, aggressive Safari) hides viewer
-    // updates (e.g. a sound fix). The origin stays the same => the postMessages still work.
-    var US_BUILD = '2.0.0'; // userscript version, passed to the viewer (?us=) for the version badge (cache diag)
+    var US_BUILD = '2.1.0'; // userscript version, passed to the viewer (?us=) for the version badge (cache diag)
     var win = window.open(VIEWER_URL + '?v=' + Date.now() + '&us=' + US_BUILD, '_blank');
     if (!win) {
       if (btn && btn.id === 'rss-launch') { btn.textContent = '\u2192 Allow pop-ups, then retry'; setTimeout(function () { btn.textContent = orig; }, 3000); }
@@ -861,13 +889,18 @@ function normalizeShreddit(i) {
       if (name === null && !meChecked) { try { name = await getUsername(); } catch (e) { name = null; } }
       resolvedName = name;
       resolvedModhash = cachedModhash; // for vote/save (ensureModhash re-fetches if still null)
-      // 3) Sources depending on the login state. LOGGED IN: Home + Upvoted + Saved + personal feeds (kind
-      //    drives the viewer's order/sort button). LOGGED OUT: PUBLIC only (Popular).
+      // 3) Sources depending on the login state. Popular is always present so an
+      //    empty Home/Saved/feed still has a working fallback.
       var POPULAR = { id: 'feed:/r/popular/', label: 'Popular', kind: 'feed' };
       var sources, current;
       if (name) {
         var feeds = await fetchFeeds();
-        sources = [{ id: 'home', label: 'Home', kind: 'feed' }, { id: 'upvoted', label: 'Upvoted', kind: 'saved' }, { id: 'saved', label: 'Saved', kind: 'saved' }].concat(feeds);
+        sources = [
+          { id: 'home', label: 'Home', kind: 'feed' },
+          POPULAR,
+          { id: 'upvoted', label: 'Upvoted', kind: 'saved' },
+          { id: 'saved', label: 'Saved', kind: 'saved' }
+        ].concat(feeds);
         current = 'home';
       } else {
         sources = [POPULAR];
@@ -878,14 +911,54 @@ function normalizeShreddit(i) {
         current = primary.id;
         if (!sources.some(function (s) { return s.id === primary.id; })) sources = [primary].concat(sources);
       }
-      [0, 300, 800, 1600].forEach(function (t) {
-        setTimeout(function () { try { win.postMessage({ type: 'rss-sources', sources: sources, current: current }, VIEWER_ORIGIN); } catch (e) {} }, t);
-      });
-      // 4) Load the current source via the generalized loader (gen guard), with its default sort.
-      currentGen++;
       var cur = null;
       for (var i = 0; i < sources.length; i++) { if (sources[i].id === current) { cur = sources[i]; break; } }
-      await loadSource(current, defaultSort(cur), currentGen);
+
+      var started = false;
+      var readyTimer = 0;
+      var start = function () {
+        if (started) return;
+        started = true;
+        clearTimeout(readyTimer);
+        window.removeEventListener('message', onReady);
+        [0, 150, 400, 900].forEach(function (t) {
+          setTimeout(function () { try { win.postMessage({ type: 'rss-sources', sources: sources, current: current }, VIEWER_ORIGIN); } catch (e) {} }, t);
+        });
+        currentGen++;
+
+        // Prefer the posts already rendered on this page. Reddit's .json and
+        // server HTML listings are increasingly blocked or return a JS shell,
+        // which used to leave the viewer on "Nothing to show here".
+        var scraped = pageItems();
+        if (scraped.length) {
+          setTimeout(function () {
+            postItems(win, current, scraped, currentGen);
+            postDone(win, current, currentGen);
+          }, 50);
+          return;
+        }
+
+        // Fall back to the network loader, then to Popular if that source is empty.
+        var loadGen = currentGen;
+        void loadSource(current, defaultSort(cur), loadGen).then(function (n) {
+          if (loadGen !== currentGen) return;
+          if (n || current === POPULAR.id) return;
+          if (!sources.some(function (s) { return s.id === POPULAR.id; })) return;
+          current = POPULAR.id;
+          try { win.postMessage({ type: 'rss-sources', sources: sources, current: current }, VIEWER_ORIGIN); } catch (e) {}
+          currentGen++;
+          return loadSource(current, 'hot', currentGen);
+        }).catch(function (e) {
+          try { win.postMessage({ type: 'rss-error', reason: String(e && e.message || e) }, VIEWER_ORIGIN); } catch (_) {}
+        });
+      };
+      var onReady = function (e) {
+        if (e.source !== win || e.origin !== VIEWER_ORIGIN) return;
+        var d = e.data;
+        if (d && d.type === 'rss-ready') start();
+      };
+      window.addEventListener('message', onReady);
+      readyTimer = setTimeout(start, 1500);
     } catch (e) {
       // Real NETWORK error (the "logged out" case is now handled, it is no longer an error).
       try { win.postMessage({ type: 'rss-error', reason: String(e.message) }, VIEWER_ORIGIN); } catch (_) {}
@@ -1033,11 +1106,22 @@ function normalizeShreddit(i) {
   // on a subreddit/profile page, that subreddit/profile is placed AT THE TOP of the dropdown and played
   // immediately; elsewhere => Home by default. (Reddit is a SPA: we re-read the context on every click.)
   function addButton() {
-    if (document.getElementById('rss-launch') || !document.body) return;
+    if (document.getElementById('rss-dock') || !document.body) return;
+
+    // One dock holds both floating controls: Following Only in the slot, then
+    // the Fullscreen capsule. The grip drags the whole dock between corners.
+    var dock = document.createElement('div');
+    dock.id = 'rss-dock';
+    dock.style.cssText = 'position:fixed;z-index:2147483647;display:flex;gap:8px;';
+
+    var slot = document.createElement('div');
+    slot.id = 'rss-suite-slot';
+    slot.style.cssText = 'display:flex;align-items:center;min-width:0;';
+
     var b = document.createElement('button');
     b.id = 'rss-launch';
     b.title = 'Fullscreen player with sound for what you see here (subreddit, search, profile, Home)';
-    b.style.cssText = 'position:fixed;z-index:2147483647;display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#FF4500;color:#fff;border:0;border-radius:999px;padding:10px 8px 10px 13px;font:600 14px -apple-system,system-ui,sans-serif;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none';
+    b.style.cssText = 'position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#FF4500;color:#fff;border:0;border-radius:999px;padding:10px 8px 10px 13px;font:600 14px -apple-system,system-ui,sans-serif;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none';
     // Play icon (white) TO THE LEFT of the text. Built via DOM (createElementNS) rather than
     // innerHTML: robust if Reddit enforces Trusted Types (innerHTML='...' would throw there).
     var SVGNS = 'http://www.w3.org/2000/svg';
@@ -1052,10 +1136,20 @@ function normalizeShreddit(i) {
     var label = document.createElement('span'); label.textContent = 'Fullscreen';
     var grip = makeGrip();
     b.appendChild(logo); b.appendChild(label); b.appendChild(grip);
-    b.addEventListener('click', function () { if (b._rssDragged) return; launch(b, detectContext()); });
-    document.body.appendChild(b);
-    applyCorner(b, loadCorner());
-    enableDrag(b, grip);
+    b.addEventListener('click', function () { if (dock._rssDragged) return; launch(b, detectContext()); });
+    dock.appendChild(slot);
+    dock.appendChild(b);
+    document.body.appendChild(dock);
+    applyCorner(dock, loadCorner());
+    enableDrag(dock, grip);
+
+    if (!document.getElementById('rss-dock-style')) {
+      var style = document.createElement('style');
+      style.id = 'rss-dock-style';
+      style.textContent = '#rss-dock{align-items:center}' +
+        '@media (max-width: 420px){#rss-dock{flex-direction:column;align-items:flex-end}}';
+      (document.head || document.documentElement).appendChild(style);
+    }
   }
   addButton();
   if (document.body) new MutationObserver(addButton).observe(document.body, { childList: true });
@@ -1131,6 +1225,7 @@ function normalizeShreddit(i) {
         attempts: 0,
         lastTry: 0,
         done: false,
+        doneAt: 0,
         busy: false,
         gifDone: false,
         gifBusy: false,
@@ -1320,23 +1415,57 @@ function normalizeShreddit(i) {
     return true;
   }
 
+  const qualityRechecked = new WeakSet();
+
+  // Glide can start or resume a clip after Auto HD has already switched it, and
+  // Reddit can reset the rendition on that play. Re-check whenever a media
+  // element starts or its metadata changes, plus periodically while visible.
+  function hookQualityRecheck(player) {
+    const video = getVideo(player);
+    if (!video || qualityRechecked.has(video)) return;
+    qualityRechecked.add(video);
+    const recheck = () => {
+      const state = getState(player);
+      state.done = false;
+      state.doneAt = 0;
+      state.attempts = Math.min(state.attempts, 2);
+      scheduleScan(250);
+    };
+    video.addEventListener('play', recheck);
+    video.addEventListener('loadedmetadata', recheck);
+  }
+
   function handleVideoPlayer(player) {
     const state = getState(player);
-    if (state.done || state.busy) return;
+    if (state.busy) return;
+    hookQualityRecheck(player);
     if (!isVisible(player)) return;
 
     const now = Date.now();
+    if (state.done) {
+      // Re-assert quality if playback or a quality reload reset the rendition.
+      if (now - state.doneAt < 2500) return;
+      if (applyHighestQuality(player)) {
+        state.doneAt = now;
+        return;
+      }
+      state.done = false;
+      state.attempts = 0;
+    }
+
     if (now - state.lastTry < RETRY_DELAY_MS) return;
     state.lastTry = now;
     state.attempts += 1;
 
     if (applyHighestQuality(player)) {
       state.done = true;
+      state.doneAt = Date.now();
       return;
     }
 
     if (state.attempts > MAX_ATTEMPTS) {
       state.done = true;
+      state.doneAt = Date.now();
       return;
     }
 
@@ -1346,7 +1475,10 @@ function normalizeShreddit(i) {
       state.busy = true;
       void selectHighestViaMenu(player)
         .then((selected) => {
-          if (selected) state.done = true;
+          if (selected) {
+            state.done = true;
+            state.doneAt = Date.now();
+          }
         })
         .catch((error) => debug('Menu fallback failed:', error))
         .finally(() => {
@@ -1771,11 +1903,19 @@ function normalizeShreddit(i) {
     if (root.querySelectorAll) root.querySelectorAll(POST_SELECTOR).forEach(applyTo);
   }
 
-  // Keep clear of Glide's draggable Fullscreen button. Glide records its corner
-  // in localStorage (`rss_btn_corner`); when it sits bottom-left, move this
-  // panel to the bottom-right.
+  // The Following chip lives inside Glide's dock when it is available. If the
+  // dock is created late (or absent), keep the standalone fixed fallback.
   function placePanel() {
     if (!panel) return;
+    const slot = document.getElementById('rss-suite-slot');
+    if (slot) {
+      if (panel.parentElement !== slot) slot.appendChild(panel);
+      panel.style.left = '';
+      panel.style.right = '';
+      panel.style.bottom = '';
+      return;
+    }
+    if (!panel.isConnected) (document.body || document.documentElement).appendChild(panel);
     let corner = 'br';
     try { corner = localStorage.getItem('rss_btn_corner') || 'br'; } catch { /* storage blocked */ }
     const glideBottomLeft = corner === 'bl';
@@ -1885,6 +2025,12 @@ function normalizeShreddit(i) {
         border: 1px solid rgba(255, 255, 255, .12); border-radius: 4px;
         box-shadow: 0 2px 8px rgba(0, 0, 0, .28);
       }
+      #rss-suite-slot #rffy-panel {
+        position: static; left: auto; right: auto; bottom: auto;
+        border-radius: 999px; overflow: hidden;
+      }
+      #rss-suite-slot #rffy-panel button:first-child { border-radius: 999px 0 0 999px; }
+      #rss-suite-slot #rffy-panel #rffy-refresh { border-radius: 0 999px 999px 0; }
       #rffy-panel button {
         appearance: none; border: 0; background: transparent;
         color: inherit; font: inherit; cursor: pointer;
@@ -1960,7 +2106,8 @@ function normalizeShreddit(i) {
     refresh.appendChild(icon(['M12.7 6.4A5 5 0 1 0 13 8.5', 'M12.7 2.9v3.5H9.2'], 'rffy-icon rffy-icon-r'));
 
     panel.append(toggle, refresh);
-    (document.body || document.documentElement).appendChild(panel);
+    const slot = document.getElementById('rss-suite-slot');
+    (slot || document.body || document.documentElement).appendChild(panel);
 
     stateEl = panel.querySelector('#rffy-state');
     toggleBtn = panel.querySelector('#rffy-toggle');

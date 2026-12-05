@@ -1099,7 +1099,7 @@ function startSlideshow({ items, kind = 'saved', feedSorts, slideSeconds = 5, on
   try {
     var _us = new URLSearchParams(location.search).get('us');
     var _vb = document.getElementById('ver-badge');
-    var _v = '2.0.0';
+    var _v = '2.1.0';
     if (_vb) _vb.textContent = _us ? ('App ' + _v + ' | Script ' + _us) : ('App ' + _v);
   } catch (e) {}
 
@@ -1462,4 +1462,7 @@ function startSlideshow({ items, kind = 'saved', feedSorts, slideSeconds = 5, on
     ensureHandle().addItems(d.items);
     saveCache();
   });
+  // Tell the userscript the message listener is ready. It waits for this
+  // handshake before sending sources/items, avoiding a source-kind reset race.
+  try { if (window.opener) window.opener.postMessage({ type: 'rss-ready' }, '*'); } catch (e) {}
 })();
