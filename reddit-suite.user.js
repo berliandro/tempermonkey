@@ -1907,6 +1907,9 @@ function normalizeShreddit(i) {
       #rffy-panel.rffy-busy .rffy-icon-r { animation: rffy-spin 900ms linear infinite; }
       #rffy-panel ::selection { background: #3a5a42; color: #f3f3f4; }
       @keyframes rffy-spin { to { transform: rotate(360deg); } }
+      @media (max-width: 380px) {
+        #rffy-panel { bottom: 64px; }
+      }
       @media (prefers-reduced-motion: reduce) {
         #rffy-panel.rffy-busy .rffy-icon-r { animation: none; }
       }
