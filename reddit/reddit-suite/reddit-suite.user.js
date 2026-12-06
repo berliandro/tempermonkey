@@ -15,8 +15,8 @@
 // @run-at       document-idle
 // @homepageURL  https://github.com/berliandro/tempermonkey
 // @supportURL   https://github.com/berliandro/tempermonkey/issues
-// @downloadURL  https://raw.githubusercontent.com/berliandro/tempermonkey/main/reddit-suite.user.js
-// @updateURL    https://raw.githubusercontent.com/berliandro/tempermonkey/main/reddit-suite.user.js
+// @downloadURL  https://raw.githubusercontent.com/berliandro/tempermonkey/main/reddit/reddit-suite/reddit-suite.user.js
+// @updateURL    https://raw.githubusercontent.com/berliandro/tempermonkey/main/reddit/reddit-suite/reddit-suite.user.js
 // ==/UserScript==
 
 /*

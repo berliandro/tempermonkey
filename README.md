@@ -1,49 +1,42 @@
-# Reddit Suite
+# Tempermonkey scripts — by berliandro
 
-One userscript that combines three Reddit tools:
+Personal userscripts for Edge/Chrome + Tampermonkey. Two suites, one install each, auto-updates from this repo.
 
-- **Glide** — the clip in view plays **with sound** while you scroll (Reddit video and RedGifs), and a draggable **Fullscreen** button opens a player for the subreddit, search, profile, Home, Saved, Upvoted, or your custom feeds.
-- **Auto HD** — selects the highest available quality in Reddit's player and replaces native GIF posts with the original full-size GIF.
-- **Following Only** — on the Home feed, hides posts from communities you do not follow. Its toggle and refresh control shares the same floating dock as Fullscreen.
+| Suite | Install | What it does |
+|---|---|---|
+| **Reddit Suite** v2.1.0 | [reddit-suite.user.js](https://raw.githubusercontent.com/berliandro/tempermonkey/main/reddit/reddit-suite/reddit-suite.user.js) | Glide autoplay-with-sound + Auto HD quality/GIFs + Following Only feed filter, one docked control |
+| **YouTube Suite** v1.0.0 | [youtube-suite.user.js](https://raw.githubusercontent.com/berliandro/tempermonkey/main/youtube/youtube-suite/youtube-suite.user.js) | Play forever (no pause prompt) + Stay Active + Super Fast Chat performance on live chat |
 
 ## Install
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/) (Chrome, Brave, Edge, Firefox).
-2. In your browser's extension settings, allow Tampermonkey to run user scripts (Chrome/Edge: **Allow User Scripts** in the extension details; otherwise enable **Developer mode**).
-3. Click **[Install Reddit Suite](https://raw.githubusercontent.com/berliandro/tempermonkey/main/reddit-suite.user.js)**, then **Install** in Tampermonkey.
+2. Allow user scripts in the extension details (Chrome/Edge: **Allow User Scripts**, otherwise enable **Developer mode**).
+3. Open the install link above, then **Install** in Tampermonkey. Updates install themselves via `@updateURL`.
 
-Updates install themselves from this repository through `@updateURL` / `@downloadURL`.
+> Upgrading Reddit Suite from the old root URL? Reinstall once from the link above — the update path moved (same version 2.1.0). Disable the old standalone Glide/Auto HD/Following Only scripts if you still have them.
 
-> If you still have **Glide for Reddit**, **Reddit Auto HD**, or **Reddit Following Only** installed, disable them. Running two copies would add duplicate panels and fight over video playback.
+## Layout
 
-## Use
+- `reddit/reddit-suite/` — stable latest `reddit-suite.user.js` (auto-update target), `v2.1.0/` release snapshot, `docs/` fullscreen viewer (GitHub Pages).
+- `youtube/youtube-suite/` — stable latest `youtube-suite.user.js` (auto-update target), `v1.0.0/` release snapshot.
+- Version folders (`v<version>/`) are frozen release snapshots. The files next to them always serve the latest version for `@updateURL`.
 
-- **Feed:** open reddit.com and scroll. Click once anywhere on the page to let the browser allow sound. If clips stay muted, allow **Sound** and **Autoplay** for `www.reddit.com` and `www.redgifs.com` in the site settings.
-- **Fullscreen:** click the orange **Fullscreen** button (bottom-right by default; drag its dots to move the whole dock). Then click **Start** in the viewer. It starts from the posts already on the page, so it works even when Reddit's JSON listings are blocked.
-  - `Space` pause, `←` / `→` previous / next, mouse wheel next / previous, `+` / `-` speed, `m` sound, `c` controls, `Esc` leaves fullscreen.
-  - The top-left menu switches source; logged in you also get Home, Saved, Upvoted, and custom feeds.
-- **Following Only:** click the filter chip to turn it off or on; the refresh icon reloads your followed communities. The list is read from your own Reddit session, cached for 6 hours, and nothing is hidden until the list is known. On narrow screens the dock stacks the chip above the Fullscreen button.
+## Reddit Suite
 
-## What changed from the originals
+- **Glide** — the clip in view plays with sound (Reddit video + RedGifs); draggable Fullscreen button opens the hosted player (`docs/`).
+- **Auto HD** — highest available quality + original full-size GIFs.
+- **Following Only** — home feed limited to communities you follow; its chip shares the Fullscreen dock.
+- Viewer: https://berliandro.github.io/tempermonkey/
 
-- The three scripts now share one header, one install, and one update path.
-- Glide also runs on `new.reddit.com`.
-- Fullscreen now sends the posts already rendered on the page first, then falls back to the network loader and Popular. This avoids the old "Nothing to show here" result when Reddit's `.json` or server HTML is blocked.
-- Auto HD re-checks after a play or quality reload, so the highest rendition is restored instead of silently staying at the default.
-- If the browser blocks unmuted autoplay, Glide plays the clip muted and retries sound on the next click instead of leaving it paused.
-- The Following Only chip is docked with the Fullscreen button and stacks on narrow screens.
-- The Following Only panel is built with DOM calls instead of `innerHTML`, which is safe on pages that enforce Trusted Types.
-- The fullscreen viewer is served from this repository's GitHub Pages instead of the original author's site.
+## YouTube Suite
 
-## Files
-
-- `reddit-suite.user.js` — the userscript.
-- `docs/` — the fullscreen viewer served by GitHub Pages.
-- `LICENSE` — MIT.
+- **Never pause** — the 'Video paused. Continue watching?' prompt is prevented (YouTube Music included), with an auto-confirm safety net.
+- **Stay Active** — faked visibility + activity pulse for background play.
+- **Super Fast Chat** — live-chat performance pack (ticker, stamping, participant list, memory fixes) on `/live_chat` pages.
+- Each module is toggleable: `localStorage.setItem('ytsuite.<feature>','0')` then reload (`preventAutoPause`, `dialogAutoConfirm`, `stayActive`, `superFastChat`).
 
 ## Credits
 
-- **Glide for Reddit** by [Bensindunk123](https://github.com/Bensindunk123/glide-for-reddit), MIT. Its fullscreen player is based on [Reddirama](https://github.com/Zaaphod42/reddirama) by Zaaphod42, MIT.
-- **Reddit Auto HD** and **Reddit Following Only** by berliandro.
-
-The full MIT text and copyright notices are in [LICENSE](LICENSE).
+- Reddit Suite merges Glide for Reddit by Bensindunk123 (MIT; player based on Reddirama by Zaaphod42, MIT) with Reddit Auto HD and Following Only by berliandro.
+- YouTube Suite merges scripts by q1k, AngusWR, and CY Fung (Super Fast Chat + Disable AutoPause + support libs, MIT). Full notices are in each script header.
+- See [LICENSE](LICENSE).
