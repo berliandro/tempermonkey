@@ -17,7 +17,8 @@ Personal userscripts for Edge/Chrome + Tampermonkey. Two suites, one install eac
 
 ## Layout
 
-- `reddit/reddit-suite/` — stable latest `reddit-suite.user.js` (auto-update target), `v2.1.0/` release snapshot, `docs/` fullscreen viewer (GitHub Pages).
+- `reddit/reddit-suite/` — stable latest `reddit-suite.user.js` (auto-update target) + `v2.1.0/` release snapshot.
+- `docs/` — Reddit fullscreen viewer, served by GitHub Pages (Pages only allows `/` or `/docs` as publish source, so `docs/` stays at the root; the public viewer URL is unchanged).
 - `youtube/youtube-suite/` — stable latest `youtube-suite.user.js` (auto-update target), `v1.0.0/` release snapshot.
 - Version folders (`v<version>/`) are frozen release snapshots. The files next to them always serve the latest version for `@updateURL`.
 
