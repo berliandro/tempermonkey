@@ -24,7 +24,7 @@ Personal userscripts for Edge/Chrome + Tampermonkey. Two suites, one install eac
 
 ## Reddit Suite
 
-- **Glide** — the clip in view plays with sound (Reddit video + RedGifs); draggable Fullscreen button opens the hosted player (`docs/`).
+- **Glide** — the clip in view plays with sound (Reddit video and embedded clips); draggable Fullscreen button opens the hosted player (`docs/`).
 - **Auto HD** — highest available quality + original full-size GIFs.
 - **Following Only** — home feed limited to communities you follow; its chip shares the Fullscreen dock.
 - Viewer: https://berliandro.github.io/tempermonkey/
