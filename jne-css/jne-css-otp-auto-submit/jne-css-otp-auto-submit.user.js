@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         JNE CSS — OTP Auto Submit
 // @namespace    https://github.com/berliandro/tempermonkey
-// @version      1.0.0
+// @version      1.0.1
 // @description  On JNE CSS's login OTP page, submits automatically once all 6 digits are entered, and makes Enter submit the code too. Handles both a single six-digit field and six one-character boxes.
 // @author       berliandro
 // @license      MIT
@@ -42,6 +42,8 @@
   const AUTO_RECHECK_MS = 650;    // second chance after delayed fills / button enable
   const AUTO_COOLDOWN_MS = 2000;  // never auto-send the same code twice in this window
   const ENTER_COOLDOWN_MS = 400;  // swallow key repeat / accidental double Enter
+  const WATCH_START_MS = 800;     // let the page finish its own setup first
+  const WATCH_INTERVAL_MS = 500;  // catch pre-filled / event-less values
 
   const HINT_RE = /(otp|one.?time|verif|kode|code|token|pin)/i;
   const NEGATIVE_BUTTON_RE = /(resend|kirim\s*(ulang|kembali)|kembali|batal|cancel|back|logout|keluar|daftar|register|tutup|close)/i;
@@ -56,6 +58,7 @@
   let lastSubmitAt = 0;
   let lastAutoCode = '';
   let lastAutoAt = 0;
+  let autoSubmittedCode = ''; // stops the watcher from re-sending an unchanged code
 
   // Set when a submit event fires from the page itself, not from this script.
   let pageSubmitCode = '';
@@ -244,8 +247,15 @@
     }
 
     const now = Date.now();
+    const noteSubmitted = () => {
+      if (source === 'auto') autoSubmittedCode = code;
+    };
 
     if (source === 'auto') {
+      if (code === autoSubmittedCode) {
+        log('auto: this code was already submitted');
+        return false;
+      }
       if (code === lastAutoCode && now - lastAutoAt < AUTO_COOLDOWN_MS) {
         log('auto: same code already attempted');
         return false;
@@ -284,6 +294,7 @@
       if (button && !button.disabled) {
         button.click();
         log('clicked submit button', JSON.stringify(buttonText(button)));
+        noteSubmitted();
         return true;
       }
 
@@ -291,11 +302,13 @@
         if (typeof form.requestSubmit === 'function') {
           form.requestSubmit();
           log('form.requestSubmit()');
+          noteSubmitted();
           return true;
         }
 
         form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
         log('dispatched submit event');
+        noteSubmitted();
         return true;
       }
 
@@ -303,6 +316,7 @@
         // No form at all, just a JS button. click() still runs its handler.
         button.click();
         log('clicked button without form');
+        noteSubmitted();
         return true;
       }
     } catch (err) {
@@ -316,6 +330,7 @@
       try {
         form.submit();
         log('native form.submit()');
+        noteSubmitted();
         return true;
       } catch (err) {
         warn('native submit failed', err);
@@ -330,6 +345,11 @@
     if (fields.length === 0) return;
 
     const code = readCode(fields);
+    if (code.length < CODE_LENGTH && autoSubmittedCode) {
+      autoSubmittedCode = '';
+      log('auto: re-armed after the code was cleared');
+    }
+
     if (!new RegExp(`^\\d{${CODE_LENGTH}}$`).test(code)) {
       log('auto: waiting, current code length is', code.length);
       return;
@@ -368,6 +388,13 @@
 
     const fields = findOtpFields();
     if (fields.length === 0) return;
+
+    const code = readCode(fields);
+    if (code.length < CODE_LENGTH && autoSubmittedCode) {
+      autoSubmittedCode = '';
+      log('auto: re-armed after the code was cleared');
+    }
+
     if (!eventIsInOtpFields(event, fields)) return;
 
     queueAutoCheck();
@@ -417,6 +444,7 @@
     const fields = findOtpFields();
     pageSubmitCode = readCode(fields);
     pageSubmitAt = Date.now();
+    if (pageSubmitCode) autoSubmittedCode = pageSubmitCode;
     log('page submitted itself');
   }, true);
 
@@ -442,8 +470,64 @@
 
     pageSubmitCode = code;
     pageSubmitAt = Date.now();
+    autoSubmittedCode = code;
     log('page submitted itself via a button click');
   }, true);
+
+  // Pre-filled values, SMS autofill and custom keypads may never fire an input
+  // event. Watch for a complete code so those still submit, but remember the
+  // code so this interval cannot submit the same value over and over.
+  function watchForCompleteCode() {
+    const fields = findOtpFields();
+    if (fields.length === 0) return;
+
+    const code = readCode(fields);
+    if (code.length < CODE_LENGTH) {
+      if (autoSubmittedCode) {
+        autoSubmittedCode = '';
+        log('auto: re-armed after the code was cleared');
+      }
+      return;
+    }
+
+    if (code === autoSubmittedCode) return;
+    if (!new RegExp(`^\\d{${CODE_LENGTH}}$`).test(code)) return;
+
+    log('auto: complete code found by the watcher');
+    submitOtp(fields, 'auto', false);
+  }
+
+  setTimeout(() => {
+    watchForCompleteCode();
+    setInterval(watchForCompleteCode, WATCH_INTERVAL_MS);
+  }, WATCH_START_MS);
+
+  // Diagnostic helper (safe: no code value is exposed). On the OTP page, open
+  // the browser console and run __jneOtpDebug() to see what the script detects.
+  window.__jneOtpDebug = () => {
+    const fields = findOtpFields();
+    const form = formOf(fields);
+    const button = findSubmitButton(fields, form);
+    const scriptVersion = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.0.1';
+
+    return {
+      version: scriptVersion,
+      url: location.href,
+      codeLength: readCode(fields).length,
+      fields: fields.map((el) => ({
+        type: el.type,
+        name: el.name,
+        id: el.id,
+        maxlength: el.maxLength,
+        valueLength: el.value.length,
+        disabled: el.disabled,
+        readonly: el.readOnly,
+      })),
+      form: form ? { action: form.action, method: form.method } : null,
+      button: button ? { text: buttonText(button), type: button.type, disabled: button.disabled } : null,
+      autoSubmitted: Boolean(autoSubmittedCode),
+    };
+  };
 
   log('ready on', location.href);
 })();
